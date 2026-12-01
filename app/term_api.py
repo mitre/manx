@@ -6,6 +6,7 @@ from aiohttp import web
 from aiohttp_jinja2 import template
 
 from app.utility.base_service import BaseService
+from app.service.auth_svc import check_authorization
 from plugins.manx.app.term_svc import TermService
 
 
@@ -20,6 +21,7 @@ class TermApi(BaseService):
         self.rest_svc = services.get('rest_svc')
         self.term_svc = TermService(services)
 
+    @check_authorization
     @template('manx.html')
     async def splash(self, request):
         await self.term_svc.socket_conn.tcp_handler.refresh()
@@ -31,6 +33,7 @@ class TermApi(BaseService):
         except Exception as e:
             print(e)
 
+    @check_authorization
     async def get_sessions(self, request):
         await self.term_svc.socket_conn.tcp_handler.refresh()
         sessions = [dict(id=s.id, info=a.paw, platform=a.platform, executors=a.executors)
@@ -38,16 +41,19 @@ class TermApi(BaseService):
                     for a in await self.data_svc.locate('agents', match=dict(paw=s.paw))]
         return web.json_response(dict(sessions=sessions))
 
+    @check_authorization
     async def sessions(self, request):
         await self.term_svc.socket_conn.tcp_handler.refresh()
         sessions = [dict(id=s.id, info=s.paw) for s in self.term_svc.socket_conn.tcp_handler.sessions]
         return web.json_response(sessions)
 
+    @check_authorization
     async def get_history(self, request):
         data = dict(await request.json())
         history = [entry for entry in self.contact_svc.report['websocket'] if entry['paw'] == data.get('paw')]
         return web.json_response(history)
 
+    @check_authorization
     async def get_abilities(self, request):
         data = dict(await request.json())
         abilities = await self.rest_svc.find_abilities(paw=data['paw'])
