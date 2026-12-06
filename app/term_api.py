@@ -21,42 +21,60 @@ class TermApi(BaseService):
         self.rest_svc = services.get('rest_svc')
         self.term_svc = TermService(services)
 
+    async def _caller_access(self, request):
+        """Return the caller's access groups, as core matches objects against them."""
+        return dict(access=tuple(await self.auth_svc.get_permissions(request)))
+
     @check_authorization
     @template('manx.html')
     async def splash(self, request):
+        """Render the terminal page with the sessions of agents the caller's access matches."""
+        access = await self._caller_access(request)
         await self.term_svc.socket_conn.tcp_handler.refresh()
         try:
             sessions = [dict(id=s.id, info=a.paw, platform=a.platform, executors=a.executors)
                         for s in self.term_svc.socket_conn.tcp_handler.sessions
-                        for a in await self.data_svc.locate('agents', match=dict(paw=s.paw))]
+                        for a in await self.data_svc.locate('agents', match=dict(paw=s.paw, **access))]
             return dict(sessions=sessions, websocket=self.get_config('app.contact.websocket'))
         except Exception as e:
             print(e)
 
     @check_authorization
     async def get_sessions(self, request):
+        """List the sessions of agents the caller's access matches."""
+        access = await self._caller_access(request)
         await self.term_svc.socket_conn.tcp_handler.refresh()
         sessions = [dict(id=s.id, info=a.paw, platform=a.platform, executors=a.executors)
                     for s in self.term_svc.socket_conn.tcp_handler.sessions
-                    for a in await self.data_svc.locate('agents', match=dict(paw=s.paw))]
+                    for a in await self.data_svc.locate('agents', match=dict(paw=s.paw, **access))]
         return web.json_response(dict(sessions=sessions))
 
     @check_authorization
     async def sessions(self, request):
+        """List the sessions whose paw names an agent the caller's access matches."""
+        access = await self._caller_access(request)
         await self.term_svc.socket_conn.tcp_handler.refresh()
-        sessions = [dict(id=s.id, info=s.paw) for s in self.term_svc.socket_conn.tcp_handler.sessions]
+        sessions = [dict(id=s.id, info=s.paw) for s in self.term_svc.socket_conn.tcp_handler.sessions
+                    if await self.data_svc.locate('agents', match=dict(paw=s.paw, **access))]
         return web.json_response(sessions)
 
     @check_authorization
     async def get_history(self, request):
+        """List the terminal history of a paw; nothing unless it names an agent the caller's access matches."""
         data = dict(await request.json())
+        access = await self._caller_access(request)
+        if not await self.data_svc.locate('agents', match=dict(paw=data.get('paw'), **access)):
+            return web.json_response([])
         history = [entry for entry in self.contact_svc.report['websocket'] if entry['paw'] == data.get('paw')]
         return web.json_response(history)
 
     @check_authorization
     async def get_abilities(self, request):
+        """List the abilities the caller's access matches that this paw's agent can run; nothing unless the caller's access matches that agent."""
         data = dict(await request.json())
-        abilities = await self.rest_svc.find_abilities(paw=data['paw'])
+        access = await self._caller_access(request)
+        agents = await self.data_svc.locate('agents', match=dict(paw=data['paw'], **access))
+        abilities = await agents[0].capabilities(await self.data_svc.locate('abilities', match=access)) if agents else []
         return web.json_response(dict(abilities=[a.display for a in abilities]))
 
     async def dynamically_compile(self, headers):
